@@ -37,6 +37,9 @@ Endpoints (grouped):
 from __future__ import annotations
 import os
 
+from dotenv import load_dotenv
+load_dotenv()  # load backend/.env (GEMINI_API_KEY, SUPABASE_*) before anything reads env
+
 from fastapi import FastAPI, UploadFile, File, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response, JSONResponse
