@@ -1,24 +1,38 @@
 import { useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { Sparkles, Send, X } from "lucide-react";
+import { Sparkles, Send, X, Loader2 } from "lucide-react";
+import { useChat } from "@/hooks/api";
 
-const canned = [
-  { q: "Why is ML Engineering over budget?", a: "ML Engineering is 22% over — driven mostly by Alice Chen's premium-tier code generation calls (412 kg). Suggest: enable prompt caching + route refactors to a mini model." },
-  { q: "Which use case is growing fastest?", a: "Code generation is up 18% week-over-week. It's now 42% of total emissions. Consider a batch mode for autocomplete." },
-  { q: "How do I lower our Green Score fastest?", a: "Two moves: (1) shift 30% of premium calls to mini for docs & tests, (2) turn on response caching for repeated prompts. Model impact: +11 points in ~2 weeks." },
+const suggestions = [
+  "How do I lower our emissions fastest?",
+  "Which model is driving the most CO₂e?",
+  "Which use case should we optimize first?",
 ];
+
+type Message = { role: "user" | "ai"; text: string };
 
 export function ChatWidget() {
   const [open, setOpen] = useState(false);
-  const [messages, setMessages] = useState<{ role: "user" | "ai"; text: string }[]>([]);
+  const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
+  const chat = useChat();
 
   const send = (text: string) => {
-    if (!text.trim()) return;
-    const match = canned.find((c) => text.toLowerCase().includes(c.q.toLowerCase().slice(0, 12)))
-      ?? canned[Math.floor(Math.random() * canned.length)];
-    setMessages((m) => [...m, { role: "user", text }, { role: "ai", text: match.a }]);
+    const q = text.trim();
+    if (!q || chat.isPending) return;
+    setMessages((m) => [...m, { role: "user", text: q }]);
     setInput("");
+    chat.mutate(q, {
+      onSuccess: (res) => setMessages((m) => [...m, { role: "ai", text: res.reply }]),
+      onError: (err) =>
+        setMessages((m) => [
+          ...m,
+          {
+            role: "ai",
+            text: err instanceof Error ? `Sorry — ${err.message}` : "Sorry, something went wrong.",
+          },
+        ]),
+    });
   };
 
   return (
@@ -34,12 +48,16 @@ export function ChatWidget() {
         {open && (
           <>
             <motion.div
-              initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
               onClick={() => setOpen(false)}
               className="fixed inset-0 z-40 bg-bark/30 backdrop-blur-sm"
             />
             <motion.aside
-              initial={{ x: 420 }} animate={{ x: 0 }} exit={{ x: 420 }}
+              initial={{ x: 420 }}
+              animate={{ x: 0 }}
+              exit={{ x: 420 }}
               transition={{ type: "spring", damping: 26, stiffness: 220 }}
               className="fixed right-0 top-0 z-50 h-full w-full max-w-md bg-card border-l border-border shadow-lift flex flex-col"
             >
@@ -48,34 +66,66 @@ export function ChatWidget() {
                   <Sparkles className="h-4 w-4 text-sage" />
                   <h3 className="text-display text-lg">Insights</h3>
                 </div>
-                <button onClick={() => setOpen(false)} className="p-1.5 rounded-md hover:bg-muted"><X className="h-4 w-4" /></button>
+                <button onClick={() => setOpen(false)} className="p-1.5 rounded-md hover:bg-muted">
+                  <X className="h-4 w-4" />
+                </button>
               </header>
               <div className="flex-1 overflow-y-auto p-5 space-y-3">
                 {messages.length === 0 && (
                   <div className="space-y-3">
-                    <p className="text-sm text-muted-foreground">Ask about emissions, budgets, or how to lower your Green AI Score.</p>
-                    {canned.map((c) => (
-                      <button key={c.q} onClick={() => send(c.q)}
-                        className="w-full text-left rounded-xl border border-border bg-secondary/40 hover:bg-secondary px-4 py-3 text-sm transition-colors">
-                        {c.q}
+                    <p className="text-sm text-muted-foreground">
+                      Ask about emissions, budgets, or how to lower your Green AI Score.
+                    </p>
+                    {suggestions.map((q) => (
+                      <button
+                        key={q}
+                        onClick={() => send(q)}
+                        className="w-full text-left rounded-xl border border-border bg-secondary/40 hover:bg-secondary px-4 py-3 text-sm transition-colors"
+                      >
+                        {q}
                       </button>
                     ))}
                   </div>
                 )}
                 {messages.map((m, i) => (
-                  <motion.div key={i} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }}
-                    className={m.role === "user"
-                      ? "ml-8 rounded-2xl rounded-tr-sm bg-bark text-cream px-4 py-2.5 text-sm"
-                      : "mr-8 rounded-2xl rounded-tl-sm bg-secondary text-bark px-4 py-2.5 text-sm"}>
+                  <motion.div
+                    key={i}
+                    initial={{ opacity: 0, y: 6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    className={
+                      m.role === "user"
+                        ? "ml-8 rounded-2xl rounded-tr-sm bg-bark text-cream px-4 py-2.5 text-sm whitespace-pre-wrap"
+                        : "mr-8 rounded-2xl rounded-tl-sm bg-secondary text-bark px-4 py-2.5 text-sm whitespace-pre-wrap"
+                    }
+                  >
                     {m.text}
                   </motion.div>
                 ))}
+                {chat.isPending && (
+                  <div className="mr-8 rounded-2xl rounded-tl-sm bg-secondary text-bark px-4 py-2.5 text-sm inline-flex items-center gap-2">
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" /> Thinking…
+                  </div>
+                )}
               </div>
-              <form onSubmit={(e) => { e.preventDefault(); send(input); }} className="p-4 border-t border-border flex gap-2">
-                <input value={input} onChange={(e) => setInput(e.target.value)}
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  send(input);
+                }}
+                className="p-4 border-t border-border flex gap-2"
+              >
+                <input
+                  value={input}
+                  onChange={(e) => setInput(e.target.value)}
                   placeholder="Ask a question…"
-                  className="flex-1 rounded-lg border border-border bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-sage" />
-                <button className="rounded-lg bg-bark text-cream px-3 py-2 hover:opacity-90"><Send className="h-4 w-4" /></button>
+                  className="flex-1 rounded-lg border border-border bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-sage"
+                />
+                <button
+                  disabled={chat.isPending}
+                  className="rounded-lg bg-bark text-cream px-3 py-2 hover:opacity-90 disabled:opacity-50"
+                >
+                  <Send className="h-4 w-4" />
+                </button>
               </form>
             </motion.aside>
           </>

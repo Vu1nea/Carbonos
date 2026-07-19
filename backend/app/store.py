@@ -63,6 +63,10 @@ class InMemoryStore:
             or e.get("developer_name") == developer_id
         ]
 
+    def events_for_team(self, team: str) -> list[dict]:
+        """Used by the per-team budget burn-down view."""
+        return [e for e in self.usage_events if e.get("team") == team]
+
     def reset_events(self) -> None:
         self.usage_events = []
 

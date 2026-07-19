@@ -8,6 +8,19 @@ Sources / methodology:
   - Carbon intensity = grams of CO2 emitted per kWh of grid electricity.
 """
 
+import os
+
+from dotenv import load_dotenv
+
+# Load backend/.env once, on first import, so os.getenv() below sees it.
+load_dotenv()
+
+# --- Auth (Supabase JWT verification) --------------------------------------
+# Tokens are verified against the project's public JWKS (asymmetric signing),
+# so only the project URL is needed here — no shared secret.
+SUPABASE_URL = os.getenv("SUPABASE_URL", "").rstrip("/")
+SUPABASE_JWT_AUD = os.getenv("SUPABASE_JWT_AUD", "authenticated")
+
 # --- Physical / infrastructure constants -----------------------------------
 
 # Power Usage Effectiveness: how much extra energy the data centre burns
@@ -32,6 +45,31 @@ MODEL_FACTORS = {
     "gemini-1-5-pro": 0.00045,
 }
 DEFAULT_FACTOR = 0.0003  # used for unknown models
+
+# Model tier (what a team controls when choosing a model). Drives the
+# "Tier" column in the developers table. Unknown models are classified by
+# energy factor via tier_for_model().
+MODEL_TIER = {
+    "gpt-4o": "premium",
+    "gpt-4o-mini": "mini",
+    "claude-3-5-sonnet": "premium",
+    "claude-3-haiku": "mini",
+    "llama-3-8b": "mini",
+    "gemini-1-5-pro": "premium",
+}
+
+
+def tier_for_model(model: str) -> str:
+    """Tier for a model: explicit map first, else classify by energy factor."""
+    if model in MODEL_TIER:
+        return MODEL_TIER[model]
+    factor = MODEL_FACTORS.get(model, DEFAULT_FACTOR)
+    if factor >= 0.0004:
+        return "premium"
+    if factor <= 0.00015:
+        return "mini"
+    return "standard"
+
 
 # Which company provides each model
 MODEL_PROVIDER = {

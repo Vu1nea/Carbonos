@@ -37,11 +37,12 @@ Endpoints (grouped):
 from __future__ import annotations
 import os
 
-from fastapi import FastAPI, UploadFile, File, HTTPException, Request
+from fastapi import FastAPI, UploadFile, File, HTTPException, Request, Depends
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response, JSONResponse
 from pydantic import BaseModel
 
+from app.auth import require_user, require_admin
 from app.store import STORE
 from app.emissions import calculate_emissions
 from app.csv_parser import parse_csv_bytes
@@ -57,6 +58,8 @@ app = FastAPI(title="CarbonOS API", version="0.1.0")
 _default_origins = [
     "http://localhost:3000",
     "http://127.0.0.1:3000",
+    "http://localhost:8080",   # Vite dev server (client/)
+    "http://127.0.0.1:8080",
 ]
 _env_origins = os.getenv("CORS_ORIGINS", "")
 origins = [o.strip() for o in _env_origins.split(",") if o.strip()] or _default_origins
@@ -156,7 +159,7 @@ async def generic_ingest(request: Request):
 # --- Ingestion: CSV --------------------------------------------------------
 
 @app.post("/api/upload")
-async def upload_csv(file: UploadFile = File(...)):
+async def upload_csv(file: UploadFile = File(...), _user: dict = Depends(require_user)):
     content = await file.read()
     try:
         events = parse_csv_bytes(content)
@@ -178,13 +181,17 @@ def _dashboard_with_budgets(events: list[dict]) -> dict:
 
 
 @app.get("/api/dashboard")
-def get_dashboard():
-    """Full org-wide dashboard (for Admin / Manager views)."""
-    return _dashboard_with_budgets(STORE.all_events())
+def get_dashboard(team: str | None = None, _user: dict = Depends(require_user)):
+    """
+    Full org-wide dashboard (for Admin / Manager views). Pass ?team= to scope
+    the dashboard to a single team (powers the per-team budget burn-down).
+    """
+    events = STORE.events_for_team(team) if team else STORE.all_events()
+    return _dashboard_with_budgets(events)
 
 
 @app.get("/api/dashboard/me")
-def get_my_dashboard(developer_id: str):
+def get_my_dashboard(developer_id: str, _user: dict = Depends(require_user)):
     """
     Role-scoped dashboard: a Developer only sees their OWN usage.
     Frontend passes the logged-in developer_id (or name).
@@ -196,7 +203,7 @@ def get_my_dashboard(developer_id: str):
 # --- Governance: budgets ---------------------------------------------------
 
 @app.get("/api/budgets")
-def get_budgets():
+def get_budgets(_user: dict = Depends(require_user)):
     events = STORE.all_events()
     return {"budgets": evaluate_budgets(events, STORE.get_budgets())}
 
@@ -208,7 +215,7 @@ class BudgetBody(BaseModel):
 
 
 @app.put("/api/budgets")
-def set_budget(body: BudgetBody):
+def set_budget(body: BudgetBody, _admin: dict = Depends(require_admin)):
     """Admin sets/updates a team's carbon budget and enforcement mode."""
     if body.mode not in ("soft", "hard", "advisory"):
         raise HTTPException(status_code=422, detail="mode must be soft|hard|advisory")
@@ -222,7 +229,7 @@ class EnforcementBody(BaseModel):
 
 
 @app.post("/api/enforcement/check")
-def enforcement_check(body: EnforcementBody):
+def enforcement_check(body: EnforcementBody, _user: dict = Depends(require_user)):
     """Given a projected request cost, decide allow/warn/block for the team."""
     return check_request(
         body.team, body.projected_kg, STORE.all_events(), STORE.get_budgets()
@@ -232,13 +239,13 @@ def enforcement_check(body: EnforcementBody):
 # --- Reporting -------------------------------------------------------------
 
 @app.get("/api/report.html")
-def report_html():
+def report_html(_user: dict = Depends(require_user)):
     data = _dashboard_with_budgets(STORE.all_events())
     return Response(content=generate_report_html(data), media_type="text/html")
 
 
 @app.get("/api/export-report")
-def export_report():
+def export_report(_user: dict = Depends(require_user)):
     data = _dashboard_with_budgets(STORE.all_events())
     try:
         pdf = generate_report_pdf(data)
@@ -259,7 +266,7 @@ class ChatBody(BaseModel):
 
 
 @app.post("/api/chat")
-def chat(body: ChatBody):
+def chat(body: ChatBody, _user: dict = Depends(require_user)):
     data = _dashboard_with_budgets(STORE.all_events())
     return get_insight(data, body.question)
 
@@ -267,7 +274,7 @@ def chat(body: ChatBody):
 # --- Admin: users ----------------------------------------------------------
 
 @app.get("/api/users")
-def list_users():
+def list_users(_user: dict = Depends(require_user)):
     return {"users": STORE.list_users()}
 
 
@@ -279,7 +286,7 @@ class UserBody(BaseModel):
 
 
 @app.post("/api/users")
-def add_user(body: UserBody):
+def add_user(body: UserBody, _admin: dict = Depends(require_admin)):
     name = body.name or body.email.split("@")[0]
     return {"status": "ok", "user": STORE.add_user(body.email, body.role, body.team, name)}
 
@@ -287,6 +294,6 @@ def add_user(body: UserBody):
 # --- Demo helper -----------------------------------------------------------
 
 @app.post("/api/reset")
-def reset():
+def reset(_admin: dict = Depends(require_admin)):
     STORE.reset_events()
     return {"status": "ok", "events_stored": 0}
