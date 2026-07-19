@@ -37,6 +37,9 @@ Endpoints (grouped):
 from __future__ import annotations
 import os
 
+from dotenv import load_dotenv
+load_dotenv()  # load backend/.env (GEMINI_API_KEY, SUPABASE_*) before anything reads env
+
 from fastapi import FastAPI, UploadFile, File, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response, JSONResponse
@@ -64,7 +67,7 @@ origins = [o.strip() for o in _env_origins.split(",") if o.strip()] or _default_
 app.add_middleware(
     CORSMiddleware,
     allow_origins=origins,
-    allow_origin_regex=r"https://.*\.vercel\.app",  # any Vercel preview/prod URL
+    allow_origin_regex=r"http://(localhost|127\.0\.0\.1):\d+|https://.*\.vercel\.app",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

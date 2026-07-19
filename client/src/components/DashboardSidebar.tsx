@@ -1,6 +1,20 @@
-import { Link } from "@tanstack/react-router";
-import { Leaf, LayoutDashboard, Users, PieChart, TrendingUp, Wallet, Gauge, Plug, Settings, LogOut, Moon } from "lucide-react";
-import { CURRENT_USER } from "@/lib/mockData";
+import { Link, useNavigate } from "@tanstack/react-router";
+import {
+  Leaf,
+  LayoutDashboard,
+  Users,
+  PieChart,
+  TrendingUp,
+  Wallet,
+  Gauge,
+  Plug,
+  Settings,
+  LogOut,
+  Moon,
+} from "lucide-react";
+import { useCurrentUser } from "@/hooks/useCurrentUser";
+import { useAuth } from "@/hooks/useAuth";
+import { initials } from "@/lib/ui";
 
 const nav = [
   { to: "/dashboard", label: "Overview", icon: LayoutDashboard, exact: true },
@@ -13,6 +27,16 @@ const nav = [
 ];
 
 export function DashboardSidebar() {
+  const { user } = useCurrentUser();
+  const { signOut } = useAuth();
+  const navigate = useNavigate();
+  const handleSignOut = async () => {
+    try {
+      await signOut();
+    } finally {
+      navigate({ to: "/login" });
+    }
+  };
   return (
     <aside className="hidden md:flex w-56 shrink-0 flex-col p-3">
       <div className="flex-1 flex flex-col rounded-3xl bg-card border border-border/60 shadow-soft p-3">
@@ -37,23 +61,31 @@ export function DashboardSidebar() {
           ))}
         </nav>
         <div className="mt-2 pt-2 border-t border-border/60 space-y-0.5">
-          <Link to="/settings/team" className="flex items-center gap-3 rounded-xl px-3 py-2 text-[13px] text-muted-foreground hover:bg-muted/60 hover:text-bark">
+          <Link
+            to="/settings/team"
+            className="flex items-center gap-3 rounded-xl px-3 py-2 text-[13px] text-muted-foreground hover:bg-muted/60 hover:text-bark"
+          >
             <Settings className="h-4 w-4" /> Settings
           </Link>
           <button className="w-full flex items-center gap-3 rounded-xl px-3 py-2 text-[13px] text-muted-foreground hover:bg-muted/60 hover:text-bark">
             <Moon className="h-4 w-4" /> Theme
           </button>
-          <Link to="/login" className="flex items-center gap-3 rounded-xl px-3 py-2 text-[13px] text-muted-foreground hover:bg-muted/60 hover:text-bark">
+          <button
+            onClick={handleSignOut}
+            className="w-full flex items-center gap-3 rounded-xl px-3 py-2 text-[13px] text-muted-foreground hover:bg-muted/60 hover:text-bark"
+          >
             <LogOut className="h-4 w-4" /> Sign out
-          </Link>
+          </button>
         </div>
         <div className="mt-2 flex items-center gap-2 rounded-2xl bg-muted/50 p-2">
           <div className="h-8 w-8 rounded-full bg-sage grid place-items-center text-bark text-xs font-semibold">
-            {CURRENT_USER.name.split(" ").map(n => n[0]).join("")}
+            {user ? initials(user.name) : "—"}
           </div>
           <div className="min-w-0">
-            <div className="text-xs font-medium truncate">{CURRENT_USER.name}</div>
-            <div className="text-[10px] text-muted-foreground capitalize truncate">{CURRENT_USER.role} · {CURRENT_USER.team}</div>
+            <div className="text-xs font-medium truncate">{user?.name ?? "Not signed in"}</div>
+            <div className="text-[10px] text-muted-foreground capitalize truncate">
+              {user ? `${user.role} · ${user.team}` : "—"}
+            </div>
           </div>
         </div>
       </div>
