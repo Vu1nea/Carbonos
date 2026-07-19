@@ -67,7 +67,14 @@ origins = [o.strip() for o in _env_origins.split(",") if o.strip()] or _default_
 app.add_middleware(
     CORSMiddleware,
     allow_origins=origins,
-    allow_origin_regex=r"http://(localhost|127\.0\.0\.1):\d+|https://.*\.vercel\.app",
+    # Any localhost port + Vercel + Cloudflare Workers/Pages, so the deployed
+    # frontend is allowed regardless of which host we pick.
+    allow_origin_regex=(
+        r"http://(localhost|127\.0\.0\.1):\d+"
+        r"|https://.*\.vercel\.app"
+        r"|https://.*\.workers\.dev"
+        r"|https://.*\.pages\.dev"
+    ),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
