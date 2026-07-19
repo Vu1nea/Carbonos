@@ -10,6 +10,7 @@ State held:
 """
 
 from __future__ import annotations
+import os
 from typing import Optional
 
 
@@ -63,10 +64,6 @@ class InMemoryStore:
             or e.get("developer_name") == developer_id
         ]
 
-    def events_for_team(self, team: str) -> list[dict]:
-        """Used by the per-team budget burn-down view."""
-        return [e for e in self.usage_events if e.get("team") == team]
-
     def reset_events(self) -> None:
         self.usage_events = []
 
@@ -97,5 +94,154 @@ class InMemoryStore:
         return user["team"] if user else None
 
 
-# The single app-wide store instance. Swap this line for SupabaseStore() later.
-STORE: InMemoryStore = InMemoryStore()
+class SupabaseStore:
+    """
+    Supabase-backed store. Implements the SAME interface as InMemoryStore, so
+    the rest of the app is unchanged. Persists across restarts (unlike memory).
+
+    Table mapping:
+      usage_metrics : one AI request per row (co2e_kg <-> estimated_co2e column)
+      team_budgets  : per-team budget + mode
+      users         : accounts with roles
+    Run db/schema.sql in the Supabase SQL editor first.
+    """
+
+    _IMPOSSIBLE_UUID = "00000000-0000-0000-0000-000000000000"
+
+    def __init__(self, url: str, key: str) -> None:
+        from supabase import create_client
+        self.client = create_client(url, key)
+        # Fail fast: if the schema isn't set up or creds are wrong, this raises
+        # and the factory falls back to in-memory instead of 500-ing mid-demo.
+        self.client.table("team_budgets").select("team").limit(1).execute()
+
+    # --- row mapping -------------------------------------------------------
+
+    @staticmethod
+    def _to_row(e: dict) -> dict:
+        """Enriched event -> usage_metrics row (co2e_kg -> estimated_co2e)."""
+        return {
+            "timestamp": e.get("timestamp"),
+            "developer_id": e.get("developer_id"),
+            "developer_name": e.get("developer_name"),
+            "team": e.get("team"),
+            "model": e.get("model"),
+            "provider": e.get("provider"),
+            "endpoint": e.get("endpoint"),
+            "use_case": e.get("use_case"),
+            "tokens_in": int(e.get("tokens_in", 0) or 0),
+            "tokens_out": int(e.get("tokens_out", 0) or 0),
+            "tokens_total": int(e.get("tokens_total", 0) or 0),
+            "energy_kwh": float(e.get("energy_kwh", 0) or 0),
+            "estimated_co2e": float(e.get("co2e_kg", 0) or 0),
+            "cost_usd": float(e.get("cost_usd", 0) or 0),
+            "api_key_id": e.get("api_key_id"),
+            "source": e.get("source"),
+        }
+
+    @staticmethod
+    def _from_row(r: dict) -> dict:
+        """usage_metrics row -> event shape the pipeline expects (adds co2e_kg)."""
+        r = dict(r)
+        r["co2e_kg"] = r.get("estimated_co2e", 0) or 0
+        return r
+
+    # --- usage events ------------------------------------------------------
+
+    def add_events(self, events: list[dict]) -> int:
+        if not events:
+            return 0
+        rows = [self._to_row(e) for e in events]
+        CHUNK = 500  # stay well under payload limits for the CSV bulk case
+        for i in range(0, len(rows), CHUNK):
+            self.client.table("usage_metrics").insert(rows[i:i + CHUNK]).execute()
+        return len(rows)
+
+    def all_events(self) -> list[dict]:
+        # PostgREST caps responses at 1000 rows, so page through them all.
+        out: list[dict] = []
+        page, size = 0, 1000
+        while True:
+            resp = (
+                self.client.table("usage_metrics")
+                .select("*")
+                .range(page * size, (page + 1) * size - 1)
+                .execute()
+            )
+            batch = resp.data or []
+            out.extend(batch)
+            if len(batch) < size:
+                break
+            page += 1
+        return [self._from_row(r) for r in out]
+
+    def events_for_developer(self, developer_id: str) -> list[dict]:
+        resp = (
+            self.client.table("usage_metrics")
+            .select("*")
+            .or_(f"developer_id.eq.{developer_id},developer_name.eq.{developer_id}")
+            .execute()
+        )
+        return [self._from_row(r) for r in (resp.data or [])]
+
+    def reset_events(self) -> None:
+        # delete requires a filter; match everything except an impossible id.
+        self.client.table("usage_metrics").delete().neq("metric_id", self._IMPOSSIBLE_UUID).execute()
+
+    # --- budgets -----------------------------------------------------------
+
+    def get_budgets(self) -> dict[str, dict]:
+        resp = self.client.table("team_budgets").select("*").execute()
+        return {
+            r["team"]: {"budget_kg": r["budget_kg"], "mode": r.get("mode", "soft")}
+            for r in (resp.data or [])
+        }
+
+    def set_budget(self, team: str, budget_kg: float, mode: str = "soft") -> dict:
+        cfg = {"team": team, "budget_kg": float(budget_kg), "mode": mode}
+        self.client.table("team_budgets").upsert(cfg, on_conflict="team").execute()
+        return {"budget_kg": float(budget_kg), "mode": mode}
+
+    # --- users -------------------------------------------------------------
+
+    def get_user(self, email: str) -> Optional[dict]:
+        resp = self.client.table("users").select("*").eq("email", email).limit(1).execute()
+        data = resp.data or []
+        return data[0] if data else None
+
+    def list_users(self) -> list[dict]:
+        resp = self.client.table("users").select("email,name,role,team").execute()
+        return resp.data or []
+
+    def add_user(self, email: str, role: str, team: str, name: str) -> dict:
+        row = {"email": email, "role": role, "team": team, "name": name}
+        self.client.table("users").upsert(row, on_conflict="email").execute()
+        return row
+
+    def team_for_email(self, email: str) -> Optional[str]:
+        user = self.get_user(email)
+        return user.get("team") if user else None
+
+
+def _make_store():
+    """
+    Pick the store based on env: if SUPABASE_URL + SUPABASE_KEY are set AND the
+    schema is reachable, use Supabase (persistent). Otherwise fall back to
+    in-memory so the app always boots. (load_dotenv() runs in main.py first.)
+    """
+    url = os.getenv("SUPABASE_URL")
+    key = os.getenv("SUPABASE_KEY")
+    if url and key:
+        try:
+            store = SupabaseStore(url, key)
+            print(f"[CarbonOS] Storage: Supabase ({url})")
+            return store
+        except Exception as exc:  # bad creds / schema not run yet / offline
+            print(f"[CarbonOS] Supabase unavailable ({exc}); using in-memory.")
+    else:
+        print("[CarbonOS] Storage: in-memory (no SUPABASE_URL/KEY set).")
+    return InMemoryStore()
+
+
+# The single app-wide store instance.
+STORE = _make_store()

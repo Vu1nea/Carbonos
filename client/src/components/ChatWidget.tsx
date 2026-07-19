@@ -1,7 +1,67 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Sparkles, Send, X, Loader2 } from "lucide-react";
 import { useChat } from "@/hooks/api";
+
+/** Split a line into inline nodes, handling **bold** and `code`. */
+function renderInline(text: string): ReactNode[] {
+  return text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g).map((part, i) => {
+    if (part.startsWith("**") && part.endsWith("**")) {
+      return (
+        <strong key={i} className="font-semibold text-bark">
+          {part.slice(2, -2)}
+        </strong>
+      );
+    }
+    if (part.startsWith("`") && part.endsWith("`")) {
+      return (
+        <code key={i} className="rounded bg-bark/10 px-1 py-0.5 text-[12px] font-mono">
+          {part.slice(1, -1)}
+        </code>
+      );
+    }
+    return <span key={i}>{part}</span>;
+  });
+}
+
+/** Minimal markdown renderer for AI replies: paragraphs, bullets, bold, code. */
+function MarkdownLite({ text }: { text: string }) {
+  const blocks: ReactNode[] = [];
+  let bullets: string[] = [];
+
+  const flushBullets = (key: string) => {
+    if (!bullets.length) return;
+    const items = bullets;
+    bullets = [];
+    blocks.push(
+      <ul key={key} className="list-disc pl-5 space-y-1 my-1.5">
+        {items.map((b, i) => (
+          <li key={i}>{renderInline(b)}</li>
+        ))}
+      </ul>,
+    );
+  };
+
+  text.split("\n").forEach((raw, i) => {
+    const line = raw.trim();
+    const bullet = line.match(/^[-*]\s+(.*)$/);
+    if (bullet) {
+      bullets.push(bullet[1]);
+    } else {
+      flushBullets(`ul-${i}`);
+      if (line) {
+        blocks.push(
+          <p key={`p-${i}`} className="my-1">
+            {renderInline(line)}
+          </p>,
+        );
+      }
+    }
+  });
+  flushBullets("ul-end");
+
+  return <div>{blocks}</div>;
+}
 
 const suggestions = [
   "How do I lower our emissions fastest?",
@@ -95,10 +155,10 @@ export function ChatWidget() {
                     className={
                       m.role === "user"
                         ? "ml-8 rounded-2xl rounded-tr-sm bg-bark text-cream px-4 py-2.5 text-sm whitespace-pre-wrap"
-                        : "mr-8 rounded-2xl rounded-tl-sm bg-secondary text-bark px-4 py-2.5 text-sm whitespace-pre-wrap"
+                        : "mr-8 rounded-2xl rounded-tl-sm bg-secondary text-bark px-4 py-2.5 text-sm leading-relaxed"
                     }
                   >
-                    {m.text}
+                    {m.role === "user" ? m.text : <MarkdownLite text={m.text} />}
                   </motion.div>
                 ))}
                 {chat.isPending && (

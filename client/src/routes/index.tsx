@@ -5,13 +5,13 @@ import { Leaf, Terminal, Cloud, Upload, ArrowRight, Sparkles, Gauge, Wallet } fr
 export const Route = createFileRoute("/")({
   head: () => ({
     meta: [
-      { title: "CarbonOS — Carbon tracking for AI coding tools" },
+      { title: "Carbonos — Carbon tracking for AI coding tools" },
       {
         name: "description",
         content:
           "Measure, budget, and reduce the carbon footprint of Claude Code, Copilot, and every AI coding call your team makes.",
       },
-      { property: "og:title", content: "CarbonOS — Carbon tracking for AI coding tools" },
+      { property: "og:title", content: "Carbonos — Carbon tracking for AI coding tools" },
       {
         property: "og:description",
         content: "Measure, budget, and reduce the carbon footprint of AI coding tools.",
@@ -29,7 +29,7 @@ function Landing() {
           <span className="grid place-items-center h-9 w-9 rounded-xl bg-bark text-cream">
             <Leaf className="h-5 w-5 text-sage animate-leaf-drift" />
           </span>
-          <span className="text-display text-xl font-semibold text-bark">CarbonOS</span>
+          <span className="text-display text-xl font-semibold text-bark">Carbonos</span>
         </Link>
         <nav className="flex items-center gap-2 text-sm">
           <Link to="/login" className="rounded-lg px-4 py-2 text-bark hover:bg-bark/5">
@@ -51,7 +51,7 @@ function Landing() {
             animate={{ opacity: 1, y: 0 }}
             className="inline-flex items-center gap-2 rounded-full bg-sage-pale border border-sage/40 px-3 py-1 text-xs text-bark"
           >
-            <Sparkles className="h-3 w-3" /> New — Claude Code OpenTelemetry connector
+            <Sparkles className="h-3 w-3" /> Claude Code OpenTelemetry connector
           </motion.div>
           <motion.h1
             initial={{ opacity: 0, y: 12 }}
@@ -63,7 +63,7 @@ function Landing() {
             <em className="text-clay not-italic">measured in kilograms.</em>
           </motion.h1>
           <p className="mt-5 text-lg text-bark/70 max-w-lg">
-            CarbonOS turns every Claude Code, Copilot, and API call into a line item — kg CO₂e per
+            Carbonos turns every Claude Code, Copilot, and API call into a line item — kg CO₂e per
             developer, per team, per use case.
           </p>
           <div className="mt-8 flex flex-wrap gap-3">
@@ -197,7 +197,7 @@ function Landing() {
       </section>
 
       <footer className="max-w-6xl mx-auto px-6 py-10 flex flex-wrap justify-between text-xs text-bark/60">
-        <div>© 2026 CarbonOS</div>
+        <div>© 2026 Carbonos</div>
         <div className="flex gap-5">
           <Link to="/login">Sign in</Link>
           <Link to="/signup">Sign up</Link>

@@ -8,4 +8,4 @@ function readEnv(key: string): string | undefined {
 }
 
 /** Base URL of the CarbonOS FastAPI backend. */
-export const API_BASE_URL = readEnv("VITE_API_URL") ?? "http://localhost:8000";
+export const API_BASE_URL = readEnv("VITE_API_URL") ?? "http://localhost:8001";

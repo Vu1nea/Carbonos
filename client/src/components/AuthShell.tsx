@@ -14,9 +14,9 @@ export function AuthShell({ title, subtitle, children, footer }: { title: string
         </Link>
         <div className="max-w-md">
           <blockquote className="text-display text-3xl leading-tight text-bark">
-            "We cut our AI coding footprint by 38% in a month — without slowing anyone down."
+            “I'm calling on every major AI company to publicly disclose the full environmental impact of its systems – as a matter of transparency.""
           </blockquote>
-          <div className="mt-4 text-sm text-bark/70">— Priya N., Staff Engineer at Northwind</div>
+          <div className="mt-4 text-sm text-bark/70">António Guterres, UN Secretary-General</div>
         </div>
         <div className="text-xs text-bark/50">© 2026 CarbonOS · Rooted in real numbers</div>
         <div className="pointer-events-none absolute -bottom-20 -right-20 h-96 w-96 rounded-full bg-sage/40 blur-3xl" />

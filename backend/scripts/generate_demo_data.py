@@ -25,15 +25,15 @@ OUT_PATH = os.path.join(os.path.dirname(__file__), "..", "data", "demo_usage.csv
 
 # (name, team, favourite models, intensity multiplier, typical use cases)
 DEVELOPERS = [
-    ("Alice", "ML Engineering", ["gpt-4o", "gemini-1-5-pro", "claude-3-5-sonnet"], 3.0,
+    ("Jessi", "ML Engineering", ["gpt-4o", "gemini-1-5-pro", "claude-3-5-sonnet"], 3.0,
      ["model-training", "data-analysis", "prototyping"]),
     ("Bob", "Backend", ["gpt-4o-mini", "claude-3-haiku"], 0.8,
      ["code-review", "debugging", "documentation"]),
     ("Carol", "Frontend", ["claude-3-5-sonnet", "gpt-4o-mini"], 1.2,
      ["ui-generation", "code-review", "debugging"]),
-    ("Dave", "Data", ["llama-3-8b", "gpt-4o-mini"], 0.6,
+    ("Chloe", "Data", ["llama-3-8b", "gpt-4o-mini"], 0.6,
      ["data-analysis", "documentation"]),
-    ("Erin", "ML Engineering", ["gpt-4o", "claude-3-5-sonnet"], 2.0,
+    ("Vinodh", "ML Engineering", ["gpt-4o", "claude-3-5-sonnet"], 2.0,
      ["prototyping", "model-training", "code-review"]),
 ]
 

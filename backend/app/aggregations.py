@@ -2,13 +2,13 @@
 Aggregation layer, turns the flat list of usage events into the shaped
 objects the frontend dashboard consumes.
 
-Slice emissions by developer, by team, by use_case (scenario), by model, 
-and over time. 
+Slice emissions by developer, by team, by use_case (scenario), by model,
+and over time. The output shape mirrors DashboardResponse in the frontend
+(client/src/lib/types.ts) exactly — keep the two in sync.
 """
 
 from __future__ import annotations
 from collections import defaultdict
-from datetime import datetime, timedelta
 
 from app.config import (
     MODEL_FACTORS,
@@ -16,17 +16,21 @@ from app.config import (
     PROVIDER_TRANSPARENCY,
     PUE,
     CARBON_INTENSITY_G_PER_KWH,
-    tier_for_model,
 )
 
+# Map each model to a cost/capability tier (drives the "tier" badge per dev).
+PREMIUM_MODELS = {"gpt-4o", "claude-3-5-sonnet", "gemini-1-5-pro"}
+MINI_MODELS = {"gpt-4o-mini", "claude-3-haiku", "llama-3-8b"}
 
-def _event_tokens(e: dict) -> int:
-    return e.get("tokens_total", 0) or (e.get("tokens_in", 0) + e.get("tokens_out", 0))
 
-
-def _event_date(e: dict) -> str:
-    ts = e.get("timestamp") or ""
-    return str(ts)[:10] if ts else "unknown"
+def _model_tier(model: str) -> str:
+    if model in PREMIUM_MODELS:
+        return "premium"
+    if model in MINI_MODELS:
+        return "mini"
+    if not model or model == "unknown":
+        return "unknown"
+    return "standard"
 
 
 def _round_list(pairs: dict, key_name: str) -> list[dict]:
@@ -45,7 +49,6 @@ def green_ai_score(events: list[dict]) -> float:
     Compute the token-weighted average emission factor actually used, then
     compare it to the worst-case factor. Using only the greenest models -> ~100;
     using only the dirtiest -> ~0.
-
     """
     if not events:
         return 100.0
@@ -70,8 +73,7 @@ def green_ai_score(events: list[dict]) -> float:
 def provider_scorecard(events: list[dict]) -> list[dict]:
     """
     Rank the providers actually used by how much CO2 the team spent on each,
-    annotated with a transparency score. Supports the 'provider scorecard'
-    novelty: teams can see which vendors are both dirty AND opaque.
+    annotated with a transparency score.
     """
     by_provider_kg = defaultdict(float)
     by_provider_tokens = defaultdict(int)
@@ -91,136 +93,83 @@ def provider_scorecard(events: list[dict]) -> list[dict]:
     return sorted(rows, key=lambda r: -r["kg"])
 
 
-def developer_rows(events: list[dict]) -> list[dict]:
-    """
-    Per-developer rows for the developers table: emissions, call volume, the
-    team they belong to, and their dominant model tier (by tokens). Everything
-    is derived from the stored events — no external metadata needed.
-    """
-    by_dev_kg: dict = defaultdict(float)
-    by_dev_calls: dict = defaultdict(int)
-    by_dev_team: dict = defaultdict(lambda: defaultdict(int))     # dev -> team -> count
-    by_dev_tier: dict = defaultdict(lambda: defaultdict(int))     # dev -> tier -> tokens
+def _developer_rows(events: list[dict]) -> list[dict]:
+    """Per-developer rows: {name, kg, team, calls, tier} (DeveloperRow)."""
+    kg_by_dev: dict = defaultdict(float)
+    calls_by_dev: dict = defaultdict(int)
+    team_by_dev: dict = {}
+    model_kg_by_dev: dict = defaultdict(lambda: defaultdict(float))
 
     for e in events:
         dev = e.get("developer_name", "Unknown")
-        by_dev_kg[dev] += e.get("co2e_kg", 0.0)
-        by_dev_calls[dev] += 1
-        by_dev_team[dev][e.get("team", "Unassigned")] += 1
-        by_dev_tier[dev][tier_for_model(e.get("model", ""))] += _event_tokens(e)
+        kg = e.get("co2e_kg", 0.0)
+        kg_by_dev[dev] += kg
+        calls_by_dev[dev] += 1
+        team_by_dev.setdefault(dev, e.get("team", "Unassigned"))
+        model_kg_by_dev[dev][e.get("model", "unknown")] += kg
 
     rows = []
-    for dev, kg in by_dev_kg.items():
-        team = max(by_dev_team[dev].items(), key=lambda x: x[1])[0]
-        tiers = by_dev_tier[dev]
-        tier = max(tiers.items(), key=lambda x: x[1])[0] if tiers else "unknown"
+    for dev, kg in kg_by_dev.items():
+        # dominant model = the one this dev spent the most emissions on
+        dominant = max(model_kg_by_dev[dev].items(), key=lambda x: x[1])[0] \
+            if model_kg_by_dev[dev] else "unknown"
         rows.append({
             "name": dev,
             "kg": round(kg, 4),
-            "team": team,
-            "calls": by_dev_calls[dev],
-            "tier": tier,
+            "team": team_by_dev.get(dev, "Unassigned"),
+            "calls": calls_by_dev[dev],
+            "tier": _model_tier(dominant),
         })
     return sorted(rows, key=lambda r: -r["kg"])
 
 
-def green_score_trend(events: list[dict]) -> list[dict]:
-    """Green AI Score per calendar day (efficiency of model choices over time)."""
-    by_date: dict = defaultdict(list)
-    for e in events:
-        by_date[_event_date(e)].append(e)
-    return [
-        {"date": d, "score": green_ai_score(evs)}
-        for d, evs in sorted(by_date.items())
-        if d != "unknown"
-    ]
-
-
-def use_case_trend(events: list[dict]) -> list[dict]:
+def _deltas(events_by_date: dict) -> dict:
     """
-    Stacked daily emissions by use-case: one row per date, with a key per
-    use-case → kg for that day. Use-case keys vary with the data.
+    Period-over-period change: split the date range in half and compare the
+    later half to the earlier half. Gives the KPI tiles their up/down arrows.
     """
-    by_date: dict = defaultdict(lambda: defaultdict(float))
-    for e in events:
-        d = _event_date(e)
-        if d == "unknown":
-            continue
-        by_date[d][e.get("use_case", "general")] += e.get("co2e_kg", 0.0)
-    return [
-        {"date": d, **{uc: round(v, 4) for uc, v in ucs.items()}}
-        for d, ucs in sorted(by_date.items())
-    ]
-
-
-def _window_totals(events: list[dict], start: datetime, end: datetime) -> tuple[float, float]:
-    """(total kg, green score) for events with timestamp in [start, end)."""
-    window = []
-    for e in events:
-        d = _event_date(e)
-        if d == "unknown":
-            continue
-        try:
-            ts = datetime.fromisoformat(d)
-        except ValueError:
-            continue
-        if start <= ts < end:
-            window.append(e)
-    kg = sum(e.get("co2e_kg", 0.0) for e in window)
-    return kg, green_ai_score(window)
-
-
-def compute_deltas(events: list[dict]) -> dict:
-    """
-    Percentage change of total kg and Green Score, last 30 days vs the prior 30.
-    Anchored to the latest date present in the data (so it works on demo data
-    regardless of the current wall-clock date).
-    """
-    dates = [_event_date(e) for e in events]
-    valid = sorted(d for d in dates if d != "unknown")
-    if not valid:
+    dates = sorted(d for d in events_by_date if d != "unknown")
+    if len(dates) < 2:
         return {"totalKgPct": 0.0, "greenScorePct": 0.0}
 
-    try:
-        anchor = datetime.fromisoformat(valid[-1]) + timedelta(days=1)
-    except ValueError:
-        return {"totalKgPct": 0.0, "greenScorePct": 0.0}
+    mid = len(dates) // 2
+    first_dates, second_dates = dates[:mid], dates[mid:]
+    first_events = [e for d in first_dates for e in events_by_date[d]]
+    second_events = [e for d in second_dates for e in events_by_date[d]]
 
-    recent_start = anchor - timedelta(days=30)
-    prior_start = anchor - timedelta(days=60)
+    first_kg = sum(e.get("co2e_kg", 0.0) for e in first_events)
+    second_kg = sum(e.get("co2e_kg", 0.0) for e in second_events)
+    total_kg_pct = ((second_kg - first_kg) / first_kg * 100) if first_kg else 0.0
 
-    recent_kg, recent_score = _window_totals(events, recent_start, anchor)
-    prior_kg, prior_score = _window_totals(events, prior_start, recent_start)
-
-    def pct(recent: float, prior: float) -> float:
-        if prior == 0:
-            return 0.0
-        return round((recent - prior) / prior * 100, 1)
+    first_score = green_ai_score(first_events)
+    second_score = green_ai_score(second_events)
+    green_pct = ((second_score - first_score) / first_score * 100) if first_score else 0.0
 
     return {
-        "totalKgPct": pct(recent_kg, prior_kg),
-        "greenScorePct": pct(recent_score, prior_score),
+        "totalKgPct": round(total_kg_pct, 1),
+        "greenScorePct": round(green_pct, 1),
     }
 
 
 def build_dashboard(events: list[dict]) -> dict:
     """
-    Produce the full dashboard payload the frontend expects. Budgets are added
-    by the caller (main.py) so this module stays budget-agnostic.
+    Produce the full dashboard payload (DashboardResponse). Budgets +
+    teamsOverBudget are added by the caller (main.py).
     """
-    by_dev = defaultdict(float)
     by_use_case = defaultdict(float)
     by_team = defaultdict(float)
     by_model = defaultdict(float)
     by_date = defaultdict(float)
+    events_by_date: dict = defaultdict(list)
+    uc_by_date: dict = defaultdict(lambda: defaultdict(float))  # date -> uc -> kg
 
     total_tokens = 0
     total_cost = 0.0
 
     for e in events:
         kg = e.get("co2e_kg", 0.0)
-        by_dev[e.get("developer_name", "Unknown")] += kg
-        by_use_case[e.get("use_case", "general")] += kg
+        uc = e.get("use_case", "general")
+        by_use_case[uc] += kg
         by_team[e.get("team", "Unassigned")] += kg
         by_model[e.get("model", "unknown")] += kg
         total_tokens += e.get("tokens_total", 0)
@@ -229,8 +178,10 @@ def build_dashboard(events: list[dict]) -> dict:
         ts = e.get("timestamp") or ""
         date = str(ts)[:10] if ts else "unknown"
         by_date[date] += kg
+        events_by_date[date].append(e)
+        uc_by_date[date][uc] += kg
 
-    total_kg = sum(by_dev.values())
+    total_kg = sum(by_team.values())
 
     use_case_rows = [
         {
@@ -241,23 +192,38 @@ def build_dashboard(events: list[dict]) -> dict:
         for k, v in sorted(by_use_case.items(), key=lambda x: -x[1])
     ]
 
+    sorted_dates = sorted(by_date.keys())
+
+    # Per-day green score trend
+    green_score_trend = [
+        {"date": d, "score": green_ai_score(events_by_date[d])}
+        for d in sorted_dates
+    ]
+
+    # Per-day use-case trend: {date, <useCaseName>: kg, ...}
+    use_case_trend = []
+    for d in sorted_dates:
+        row = {"date": d}
+        for uc, kg in uc_by_date[d].items():
+            row[uc] = round(kg, 4)
+        use_case_trend.append(row)
+
     return {
         "totalKg": round(total_kg, 4),
         "totalTokens": total_tokens,
         "totalCostUsd": round(total_cost, 4),
         "rowCount": len(events),
         "greenAiScore": green_ai_score(events),
-        "emissionsByDev": developer_rows(events),
+        "emissionsByDev": _developer_rows(events),
         "emissionsByTeam": _round_list(by_team, "name"),
         "emissionsByModel": _round_list(by_model, "name"),
         "emissionsByUseCase": use_case_rows,
         "emissionsTrend": [
-            {"date": k, "kg": round(v, 4)}
-            for k, v in sorted(by_date.items())
+            {"date": k, "kg": round(v, 4)} for k, v in sorted(by_date.items())
         ],
-        "greenScoreTrend": green_score_trend(events),
-        "useCaseTrend": use_case_trend(events),
-        "deltas": compute_deltas(events),
+        "greenScoreTrend": green_score_trend,
+        "useCaseTrend": use_case_trend,
+        "deltas": _deltas(events_by_date),
         "providerScorecard": provider_scorecard(events),
         "methodology": {
             "pue": PUE,
